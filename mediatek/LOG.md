@@ -344,3 +344,13 @@
   written to the A-die (`docs/calibration.md`). `tools/sdr-up.sh` passes the MAC address of each card in `sdr_cards`.
 - Checked with stand-ins for the kernel and an invented card only: the same writes as with compiled tables, but for the VCO band code between 5815 and 5925 MHz. An earlier version, on the driver before the samples by the clock, ran on an MT7922.
 - Open: a tool here that makes the file.
+
+## 2026-12-26: The card's own values from a file, on a card
+
+- One MT7922, arm64, Linux 6.12, receive only. The file was made by a program that isn't in this repository: 62 channels in 86 s, VCO band codes at most 2 steps from those of an earlier scan.
+- SDR mode came up with 13, 25 and 24 channels. In 5 s at 80 MS/s on 2437 MHz 725 Wi-Fi frames were right and 1 was damaged; 8 starts between 2412 and 6367 MHz had no gap.
+- Loaded again from SDR mode after 10 s of reception, without the vendor firmware in between: up, 465 frames right in 3 s. So the ten registers that tell cards apart read the same there.
+- Refused with the right reason and one line in the log each: a file with one bit of `0/fc8` changed, one with a bit of `1/e40`, one of version 1. The vendor driver worked again after each.
+- One register that is on no list, `1/a00`, had another value on 6 GHz than below. In the earlier scans of the card it had one value on all channels.
+- Afterwards the message about a card that differs from its file, one for registers that can't be read, and two rules for making the file (`docs/calibration.md`). Not run on a card since.
+- Open: a cold start in SDR mode, a second card, a tool here that makes the file.

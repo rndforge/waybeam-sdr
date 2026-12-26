@@ -9,7 +9,10 @@ built in any more; they stay as the source of the register lists in `driver/sdr_
 
 1. Read every channel with the vendor firmware: `tools/adie_scan.sh`, with the readback build. It only receives.
 2. Write a file in the format below, by the rules of `tools/gen_tables.py`: a register belongs to the file if it is in the
-   list of `sdr_cal.c`, differs between channels, and doesn't move between the two readings of a channel.
+   list of `sdr_cal.c`, differs between channels, and doesn't move between the two readings of a channel. Two rules more:
+   - The ten registers of words 10 to 19 below have to be the same in all readings. If not, make no file: scan again.
+   - If channels are missing, take every register of the list that didn't move. Whether it differs on the missing ones isn't
+     known, and `gen_tables.py` would leave it out: on one MT7922, 24 of 325 registers were left with 2.4 GHz alone.
 
 There is no tool for step 2 in this repository yet. A card needs this once, not at each start.
 
@@ -51,12 +54,17 @@ their channels, and that only registers of its lists are there, the same ones in
 6 GHz band can be missing or have fewer channels: the driver then doesn't offer what is more than 120 MHz from a channel.
 
 When the program runs, before the first write to the A-die: the ten registers of words 10 to 19. They are the same on every
-channel, and in SDR mode as with the vendor firmware (one MT7922, after a change from it). All ten differ between the two
-MT7922 that are known, six of them between this repository's MT7922 and MT7921. Two cards of one batch were never compared,
-nor was SDR mode tried without the vendor firmware before it.
+channel, and in SDR mode as with the vendor firmware (one MT7922, after a change from it, and after another start from SDR mode).
+All ten differ between the two MT7922 that are known, six of them between this repository's MT7922 and MT7921. Two cards of one
+batch were never compared, nor was a cold start in SDR mode tried.
 
 If something is wrong, the kernel log has `sdr: SDR mode not started:` and the reason. That is before `/dev/mt7921_sdr` and
 the timer for the samples are there, so nothing has to be taken back.
+
+**"the card differs from its calibration file"** means one of the ten registers reads differently: it is another card, or the
+card is in a state that the scan didn't see, for example after a cold start or at another temperature. Load the vendor firmware
+and scan again. If the new file is taken, all is well. If it is refused as well, it isn't another card: the registers read
+differently in SDR mode than with the vendor firmware, and more scans won't help.
 
 ## What changes against the compiled tables
 

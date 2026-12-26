@@ -29,6 +29,9 @@ register values for 2.4 GHz.
 
 ### Where the tables come from
 
+This is about the first tables, for 2.4 GHz, which are not built in any more. Now the values come from a file that is made on the
+card itself: [calibration.md](calibration.md).
+
 With the stock driver and vendor firmware loaded, the interface was put in monitor mode and
 tuned to each channel. The vendor firmware's `REG_READ` command accepts A-die addresses
 encoded as `0x99BB0RRR` (bank `BB`, register `RRR`); every register of both banks

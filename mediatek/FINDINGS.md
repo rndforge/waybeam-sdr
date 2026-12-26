@@ -76,7 +76,8 @@ Measured on the desk PC's MT7922 (02:00.0, ASIC `79220010`, PCIe 2.0 x1) unless 
 - **Our die is not the author's:** at 2437 only 211 of the 459 band-table values match ours. The
   differences sit in port 0 `0x414-0x4d8` and `0x610-0x620`, which look like calibration results.
   `driver/sdr_tables.h` (`tools/gen_tables.py`) now holds this die's state for both bands; the
-  author's `sdr_stock_2g.h` is kept but no longer built in.
+  author's `sdr_stock_2g.h` is kept but no longer built in. Since 2026-12-26 no table is: the values come from a file made on
+  the card ([docs/calibration.md](docs/calibration.md)).
 - **5 GHz synthesizer:** the same one as 2.4 GHz (port 1). Word = f * 2^21 / 100 MHz (VCO at 1.2 f),
   `0xc6c` = 0.6 f / 125 kHz - 2; both match the vendor's readback on every channel.
 - **Band state:** 311 A-die registers differ between channels; 2.4 GHz is 281 band + 30 per channel,

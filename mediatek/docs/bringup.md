@@ -93,7 +93,7 @@ The stock register tables and the synthesizer formula were measured on a die and
 matching these. On a mismatch the driver stops with no writes done.
 
 Then `sdr_cal_check_card()` compares ten more A-die registers with the card's file and stops in the same way if one differs:
-the file was made on another card ([calibration.md](calibration.md)).
+it is another card, or in a state that the scan didn't see ([calibration.md](calibration.md)).
 
 These are the MT7922's. `sdr_chips[]` in `sdr_mcu.c` has the MT7921's die ID (`0x79728a10`), load address and ROM pointers; the
 ASIC ID picks the entry before the download.

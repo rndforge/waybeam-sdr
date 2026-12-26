@@ -347,9 +347,10 @@ static int sdr_cal_parse(struct mt7921_sdr *s, struct sdr_cal_file *f, size_t si
 	return 0;
 }
 
-/* Read the file of this card and set s->bands. Before anything is written to the card. The tables belong to the device and go with
- * it, those of a refused file at once. There is no MODULE_FIRMWARE(): the name has the place of the card, and the file is made on
- * the target and never part of a package. */
+/* Read the file of this card and set s->bands. Before anything is written to the card. The tables of a file that is refused here are
+ * freed at once. All others belong to the device and stay until the driver is unbound, also if the start fails later, for example in
+ * sdr_cal_check_card(): it runs after the probe, once. There is no MODULE_FIRMWARE(): the name has the place of the card, and the
+ * file is made on the target and never part of a package. */
 int sdr_cal_load(struct mt7921_sdr *s)
 {
 	struct device *d = s->dev->mt76.dev;
@@ -417,23 +418,26 @@ out:
 }
 
 /* Is this the card that the file was made on? Only reads, and before the first write to the A-die: with the values of another card
- * the frequency would be wrong without a message. */
+ * the frequency would be wrong without a message. A difference can also come from a state of the card that no scan has seen. */
 int sdr_cal_check_card(struct mt7921_sdr *s)
 {
+	struct device *d = s->dev->mt76.dev;
 	int i, first = 0, different = 0;
 
 	for (i = 0; i < SDR_CAL_CARD_REGS; i++) {
 		u16 reg = sdr_cal_card_regs[i];
 		u32 v = sdr_rf_rd(s, reg >> 12, reg & 0xfff);
 
-		if (s->err)
+		if (s->err) {
+			dev_err(d, "sdr: SDR mode not started: the registers that tell cards apart can't be read (%d)\n", s->err);
 			return s->err;
+		}
 		if (v != s->card[i] && !different++)
 			first = reg;
 	}
 	if (!different)
 		return 0;
-	dev_err(s->dev->mt76.dev, "sdr: SDR mode not started: the calibration file was made on another card (%d of %d registers differ, first %d/%03x): scan this one\n",
+	dev_err(d, "sdr: SDR mode not started: the card differs from its calibration file (%d of %d registers, first %d/%03x): another card, or a state that the scan did not see. Scan it again\n",
 		different, SDR_CAL_CARD_REGS, first >> 12, first & 0xfff);
 	return -ENODEV;
 }
