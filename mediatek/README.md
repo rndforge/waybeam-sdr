@@ -1,7 +1,7 @@
 > Part of [waybeam-sdr](../README.md) since 2026-12-26, before that the repository **mt-wifi-sdr**; usable without the rest. It is a fork of [unstablerobotgf/mt7922-sdr](https://github.com/unstablerobotgf/mt7922-sdr)
 > (imported at `ae3e810` through zrgravity's fork). Additions: Ubuntu 7.0 support (`driver/mt76-sdr-ubuntu-7.0.patch`,
 > `MT76_PATCH`), `tools/nds32-binutils.sh`, **5 and 6 GHz (5150-6440 MHz; the MT7921 to 5945)** on A-die
-> tables read from our own die (`driver/sdr_tables.h`), **both chains at once** (`MT7921_SDR_CHAIN` 2:
+> values that the vendor firmware sets on the card itself, **both chains at once** (`MT7921_SDR_CHAIN` 2:
 > 40 MS/s each, continuous) or either alone (40/80 MS/s continuous), **almost no zero runs** at frame starts
 > (chain 0 CSD `+0x124`), and a benchmark against
 > the RTL8812BU of waybeam-sdr. The SoapySDR module for these cards is in [`../src/soapy`](../src/soapy). See STATUS.md and FINDINGS.md. The text below is
@@ -9,8 +9,8 @@
 >
 > **MT7921** (`14c3:7961`): receives at 40 and 80 MS/s on 2.4 and 5 GHz, both chains at once at 40 each; transmits up to 5.85 MS/s with `SDR_TX=1 SDR_TX_FAST=1 SDR_TX_MT7921=1` (experimental; FINDINGS "The MT7921 transmits").
 >
-> Tested on one MT7922 and one MT7921. The 5 and 6 GHz tables hold that die's calibration, so another card may need its own
-> (`tools/adie_scan.sh`, `tools/gen_tables.py`). Transmitting is off unless the module is loaded with `SDR_TX=1`; it is experimental,
+> Tested on one MT7922 and one MT7921. The driver needs a file with the values of the card itself and
+> has no others ([docs/calibration.md](docs/calibration.md)). Transmitting is off unless the module is loaded with `SDR_TX=1`; it is experimental,
 > its power was never measured, and keeping to the local radio rules is up to you.
 
 # mt7922-sdr
@@ -77,6 +77,7 @@ check script: numpy. From the root of waybeam-sdr:
 ```sh
 cd mediatek
 tools/build.sh /path/to/linux/drivers/net/wireless/mediatek/mt76
+# once for each card: its values into /lib/firmware/mt7921_sdr, docs/calibration.md
 sudo tools/sdr-up.sh               # WiFi and Bluetooth go away, /dev/mt7921_sdr appears
 tools/sdr_check.py                 # rates, retune, gain, 802.11b beacon detection
 
@@ -99,6 +100,7 @@ driver/
   sdr_rx.c             mt7921-common: "sdr" parameter, sample event consumer
   sdr_internal.h       state, register addresses, prototypes
   sdr_mcu.c            boot from ROM, mailbox commands, bring-up order
+  sdr_cal.c            the card's own A-die values, from a file
   sdr_rf.c             A-die bridge, undo log, stock state replay, tune, rate, gain
   sdr_stream.c         /dev/mt7921_sdr, stream start/stop, teardown
   sdr_stock_2g.h       vendor A-die state: 2.4 GHz band and channels 1..13
@@ -118,6 +120,7 @@ LICENSES/              full texts: BSD-3-Clause-Clear, MIT
 |:--|:--|
 | [architecture.md](docs/architecture.md) | Components, address spaces, who owns what |
 | [bringup.md](docs/bringup.md) | Boot and bring-up, step by step, with the code for each step |
+| [calibration.md](docs/calibration.md) | The file with the card's own values: making it, format, checks |
 | [streaming.md](docs/streaming.md) | Stream command, event format, flow control, stop handshake |
 | [rf.md](docs/rf.md) | Stock state replay, tuning, sample rate and filter width, gain |
 | [teardown.md](docs/teardown.md) | Stop, undo log, module removal, recovery |

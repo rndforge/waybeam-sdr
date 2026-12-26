@@ -5,11 +5,6 @@
 #include "sdr_internal.h"
 #include "sdr_fw.h"
 
-struct sdr_rfv { u8 port; u16 addr; u32 val; };
-struct sdr_rfr { u8 port; u16 addr; };
-#include "sdr_tables.h"
-#include "sdr_tables_mt7961.h"
-
 /* A-die SPI bridge (BirriaSDR): command/data/result at +0x10, or +0x50 for TOP (port 5).
  * Writing the data word launches the transfer. Port 1 = firmware bank 0, port 0 = bank 1. */
 static int sdr_bridge(struct mt792x_dev *dev, u8 port, u16 reg, u32 *val, bool write)
@@ -134,42 +129,6 @@ void sdr_phy_upd(struct mt7921_sdr *s, u32 addr, u32 clear, u32 set)
 	sdr_mcu_op(s, addr, clear, set);
 }
 
-/* One band's vendor-firmware A-die state, read on this die (tools/adie_scan.sh, tools/gen_tables.py),
- * and its synthesizer: word = hz * 2^21 / word_den (VCO at 2f on 2.4 GHz, 1.2f on 5 and 6 GHz; 60 MHz
- * reference, 20 fractional bits), calibration count 0xc6c = hz * cal_num / cal_den - 2. 6 GHz uses the
- * 5 GHz synthesizer law (the vendor's readback matches on 5955, 6175 and 6415 MHz) with its own channel
- * table. phy: column of sdr_phy_band (0/1/2). */
-struct sdr_band {
-	const char *name;
-	u64 lo, hi;
-	u32 word_den, cal_num, cal_den;
-	int phy;
-	const struct sdr_rfv *band;
-	int nband;
-	const u16 *mhz;
-	int nch;
-	const struct sdr_rfr *reg;
-	const u32 *val;		/* [reg][channel] */
-	int nreg;
-};
-
-#define SDR_BAND(n, t, lo_, hi_, den, cn, cd, p) {				\
-	.name = #n, .lo = lo_, .hi = hi_, .word_den = den, .cal_num = cn, .cal_den = cd,	\
-	.phy = p, .band = sdr_##n##_band##t, .nband = ARRAY_SIZE(sdr_##n##_band##t),	\
-	.mhz = sdr_##n##_mhz##t, .nch = ARRAY_SIZE(sdr_##n##_mhz##t), .reg = sdr_##n##_reg##t,	\
-	.val = &sdr_##n##_val##t[0][0], .nreg = ARRAY_SIZE(sdr_##n##_reg##t) }
-
-#define SDR_BAND_6G	2
-static const struct sdr_band sdr_bands[] = {
-	SDR_BAND(2g, , 2390000000ULL, 2500000000ULL, 60000000, 1, 125000, 0),
-	SDR_BAND(5g, , 5150000000ULL, 5924999999ULL, 100000000, 3, 625000, 1),
-	SDR_BAND(6g, , 5925000000ULL, 6440000000ULL, 100000000, 3, 625000, 2),
-};
-static const struct sdr_band sdr_bands_mt7961[] = {
-	SDR_BAND(2g, _mt7961, 2390000000ULL, 2500000000ULL, 60000000, 1, 125000, 0),
-	SDR_BAND(5g, _mt7961, 5150000000ULL, 5945000000ULL, 100000000, 3, 625000, 1),
-};
-
 /* PHY fields the vendor firmware sets per band (2437 against 5180/5500/5785 and 5955/6175/6415 MHz, the
  * scanned ranges 0x8300/0x8301 0x000-0xffc, 0x8308/0x8309 0x0000-0x1ffc, 0x830a 0x0000-0x3ffc and
  * 0xd000-0xdffc): address, field, 2.4, 5 and 6 GHz value. Chain 1's 0x83091000 band bit stays clear in
@@ -195,14 +154,65 @@ static const u32 sdr_phy_band[][5] = {
 #define SDR_PHY_6G_ROW 9
 #define SDR_PHY_MT7961_ROWS 8
 
+/* The channel nearest to a frequency; the lower one of two */
+static int sdr_rf_nearest(const struct sdr_band *bd, s64 khz)
+{
+	int ch = 0, i;
+
+	for (i = 1; i < bd->nch; i++)
+		if (abs(khz - bd->mhz[i] * 1000) < abs(khz - bd->mhz[ch] * 1000))
+			ch = i;
+	return ch;
+}
+
+/* Is 5955 MHz there, the second channel on the upper VCO of 5 GHz? */
+static bool sdr_rf_has_6g_first(const struct mt7921_sdr *s)
+{
+	return s->nbands > SDR_BAND_6G && s->bands[SDR_BAND_6G].nch && s->bands[SDR_BAND_6G].mhz[0] == SDR_6G_FIRST_MHZ;
+}
+
+/* Has the card's file values for a frequency of this band? One of its channels has to be near. On the MT7922, 5 GHz changes to
+ * another VCO above 5815 MHz: from there on it takes both channels that are known on it, 5825 and 5955 MHz, and below it takes
+ * one of the others. With every channel in the file, nothing is left out. */
+#define SDR_RF_REACH_KHZ	120000		/* 5825 to 5945 MHz, on the MT7921 */
+#define SDR_RF_LOWER_VCO_KHZ	5815000
+static bool sdr_rf_covered(const struct mt7921_sdr *s, const struct sdr_band *bd, s64 khz)
+{
+	int mhz;
+
+	if (!bd->nch)
+		return false;
+	mhz = bd->mhz[sdr_rf_nearest(bd, khz)];
+	if (abs(khz - mhz * 1000) > SDR_RF_REACH_KHZ)
+		return false;
+	if (s->chip->mt7961 || bd->phy != 1)
+		return true;
+	if (khz <= SDR_RF_LOWER_VCO_KHZ)
+		return mhz != SDR_5G_UPPER_MHZ;
+	return mhz == SDR_5G_UPPER_MHZ && sdr_rf_has_6g_first(s);
+}
+
+/* -1 also where the card's file has no values */
 int sdr_rf_band_of(struct mt7921_sdr *s, u64 hz)
 {
 	int i;
 
 	for (i = 0; i < s->nbands; i++)
 		if (hz >= s->bands[i].lo && hz <= s->bands[i].hi)
-			return i;
+			return sdr_rf_covered(s, &s->bands[i], div_u64(hz, 1000)) ? i : -1;
 	return -1;
+}
+
+/* Port 1 register ADDR on the first 6 GHz channel. sdr_cal_load() has made sure that it is there. */
+static u32 sdr_rf_6g_first(const struct mt7921_sdr *s, u16 addr)
+{
+	const struct sdr_band *bd = &s->bands[SDR_BAND_6G];
+	int i;
+
+	for (i = 0; i < bd->nreg; i++)
+		if (bd->reg[i].port == 1 && bd->reg[i].addr == addr)
+			return bd->val[i * bd->nch];
+	return 0;
 }
 
 /* Put an A-die register back to its value from before the first SDR write (the undo log). */
@@ -220,8 +230,6 @@ static void sdr_rf_restore(struct mt7921_sdr *s, u8 port, u16 addr)
 /* Bring-up: no band written yet; the first tune writes one. */
 int sdr_rf_stock_band(struct mt7921_sdr *s)
 {
-	s->bands = s->chip->mt7961 ? sdr_bands_mt7961 : sdr_bands;
-	s->nbands = s->chip->mt7961 ? ARRAY_SIZE(sdr_bands_mt7961) : ARRAY_SIZE(sdr_bands);
 	s->band = -1;
 	return 0;
 }
@@ -281,7 +289,7 @@ static void sdr_lo_mt7961(struct mt7921_sdr *s, u32 word, u32 count)
  * then the exact synthesizer word for hz. */
 int sdr_rf_tune(struct mt7921_sdr *s, u64 hz)
 {
-	int b = sdr_rf_band_of(s, hz), ch = 0, lo, i, j, k;
+	int b = sdr_rf_band_of(s, hz), ch, lo, lower, i, j, k;
 	const struct sdr_band *bd;
 	s64 khz = div_u64(hz, 1000);
 	u32 word, count;
@@ -321,11 +329,10 @@ int sdr_rf_tune(struct mt7921_sdr *s, u64 hz)
 		dev_info(s->dev->mt76.dev, "sdr: %s band state: %d registers (err %d)\n",
 			 bd->name, i, s->err);
 	}
-	for (i = 1; i < bd->nch; i++)
-		if (abs(khz - bd->mhz[i] * 1000) < abs(khz - bd->mhz[ch] * 1000))
-			ch = i;
-	/* 5 GHz: not up to the last channel, 5825 MHz, which is on another VCO */
-	for (lo = 0; lo < bd->nch - (bd->phy == 1 ? 3 : 2) && khz >= bd->mhz[lo + 1] * 1000; lo++)
+	ch = sdr_rf_nearest(bd, khz);
+	/* 5 GHz: not up to 5825 MHz, always the last channel, which is on another VCO */
+	lower = bd->nch - (bd->phy == 1 && bd->mhz[bd->nch - 1] == SDR_5G_UPPER_MHZ);
+	for (lo = 0; lo < lower - 2 && khz >= bd->mhz[lo + 1] * 1000; lo++)
 		;
 	for (i = 0; i < bd->nreg && !s->err; i++) {
 		u8 port = bd->reg[i].port;
@@ -339,11 +346,11 @@ int sdr_rf_tune(struct mt7921_sdr *s, u64 hz)
 			s64 m0 = bd->mhz[lo] * 1000, m1 = bd->mhz[lo + 1] * 1000;
 			s64 f0, f1;
 
-			if (bd->phy == 1 && ch == bd->nch - 1) {	/* 5825 MHz: the next on its VCO is 5955 (sdr_6g_val) */
+			if (bd->phy == 1 && ch >= lower) {	/* 5825 MHz: the next on its VCO is 5955 */
 				v0 = v;
-				v1 = 1686U << 21;
-				m0 = 5825000;
-				m1 = 5955000;
+				v1 = sdr_rf_6g_first(s, a);
+				m0 = SDR_5G_UPPER_MHZ * 1000;
+				m1 = SDR_6G_FIRST_MHZ * 1000;
 			}
 			f0 = v0 >> 21;
 			f1 = v1 >> 21;

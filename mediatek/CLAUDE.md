@@ -47,6 +47,8 @@ MT76_PATCH="$PWD/driver/mt76-sdr-ubuntu-7.0.patch $PWD/driver/mt76-adie-read.pat
 
 The A-die tables (`driver/sdr_tables.h`) are generated: `tools/adie_scan.sh` (stock mode, the build
 above loaded without `sdr=1`; Wi-Fi goes to monitor mode while it runs), then `tools/gen_tables.py`.
+They are not built in: the driver loads the values of the card from a file, without which SDR mode
+doesn't start (`docs/calibration.md`).
 
 ## Tools
 

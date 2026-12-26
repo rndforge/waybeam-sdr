@@ -52,13 +52,40 @@ struct sdr_undo {
 	u32 addr, val;
 };
 
-struct sdr_band;
+struct sdr_rfv { u8 port; u16 addr; u32 val; };
+struct sdr_rfr { u8 port; u16 addr; };
+
+/* One band's vendor-firmware A-die state, read on this card (sdr_cal.c),
+ * and its synthesizer: word = hz * 2^21 / word_den (VCO at 2f on 2.4 GHz, 1.2f on 5 and 6 GHz; 60 MHz
+ * reference, 20 fractional bits), calibration count 0xc6c = hz * cal_num / cal_den - 2. 6 GHz uses the
+ * 5 GHz synthesizer law (the vendor's readback matches on 5955, 6175 and 6415 MHz) with its own channel
+ * table. phy: column of sdr_phy_band (0/1/2). */
+struct sdr_band {
+	const char *name;
+	u64 lo, hi;
+	u32 word_den, cal_num, cal_den;
+	int phy;
+	const struct sdr_rfv *band;
+	int nband;
+	const u16 *mhz;
+	int nch;		/* 0: the card's file doesn't have this band */
+	const struct sdr_rfr *reg;
+	const u32 *val;		/* [reg][channel] */
+	int nreg;
+};
+
+enum { SDR_BAND_2G, SDR_BAND_5G, SDR_BAND_6G };	/* index into bands[], also of sdr_tx_cal */
+#define SDR_5G_UPPER_MHZ	5825		/* the only 5 GHz channel on the upper VCO, together with 6 GHz */
+#define SDR_6G_FIRST_MHZ	5955
+
+#define SDR_CAL_CARD_REGS	10
 
 struct mt7921_sdr {
 	struct mt792x_dev *dev;
 	const struct sdr_chip *chip;
-	const struct sdr_band *bands;	/* the chip's, sdr_rf_stock_band() */
+	const struct sdr_band *bands;	/* from the card's file, sdr_cal_load() */
 	int nbands;
+	u32 card[SDR_CAL_CARD_REGS];	/* what the card has to have in the registers that tell cards apart, from its file */
 	int err;			/* first failure; every later register access is skipped */
 	bool dead;			/* a command timed out: the program may still be busy, send it no more (sdr-down) */
 	bool quiet;			/* no readback or log line per A-die write */
@@ -91,6 +118,10 @@ struct mt7921_sdr {
 bool sdr_cmd(struct mt7921_sdr *s, u32 cmd, unsigned int ms);
 u32 sdr_mcu_op(struct mt7921_sdr *s, u32 addr, u32 clear, u32 set);
 int sdr_mcu_ops(struct mt7921_sdr *s, const u32 (*ops)[3], int n);
+
+/* sdr_cal.c */
+int sdr_cal_load(struct mt7921_sdr *s);
+int sdr_cal_check_card(struct mt7921_sdr *s);
 
 /* sdr_rf.c */
 u32 sdr_rf_rd(struct mt7921_sdr *s, u8 port, u16 reg);

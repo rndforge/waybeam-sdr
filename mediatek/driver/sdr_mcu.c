@@ -151,6 +151,8 @@ static bool sdr_rom_hooks_ok(struct mt7921_sdr *s)
 	return true;
 }
 
+#define SDR_DIP_HZ	6130000000ULL
+
 /* The width of the dip at the centre follows the AGC's LNA step (CSD +0x3ec [30:28]) at the last gain update before they
  * are shut (+0x124 [27:24]): 4 narrow, 2 and 3 wide (FINDINGS). Shut again at 2437 MHz, about 16 % of tries end on 4;
  * on a quiet 6 GHz channel all do, and about half keep it through the tune back. Chain 0 only (the single tap's); before the first
@@ -165,7 +167,7 @@ static int sdr_dip_narrow(struct mt7921_sdr *s)
 		step = sdr_mcu_op(s, 0x830003ec, 0, 0) >> 28 & 7;
 		if (s->err || step == 4 || k == 10)
 			break;
-		ret = sdr_rf_tune(s, 6130000000ULL);
+		ret = sdr_rf_tune(s, SDR_DIP_HZ);
 		if (ret)
 			return ret;
 		sdr_phy_upd(s, 0x83000124, 0x0f000000, 0x0f000000);
@@ -190,6 +192,9 @@ static int sdr_bringup(struct mt7921_sdr *s)
 			die, xtal, s->chip->name);
 		return -ENODEV;
 	}
+	ret = sdr_cal_check_card(s);
+	if (ret)
+		return ret;
 	if (!sdr_rom_hooks_ok(s))
 		return -ENODEV;
 	mt76_wr(s->dev, SDR_MAILBOX + SDR_MB_HOOKS, 1);
@@ -201,8 +206,13 @@ static int sdr_bringup(struct mt7921_sdr *s)
 		ret = sdr_rf_stock_band(s);
 	if (!ret)
 		ret = sdr_rf_tune(s, 2437000000ULL);
-	if (!ret && !s->chip->mt7961)		/* it works on a 6 GHz channel */
-		ret = sdr_dip_narrow(s);
+	if (!ret && !s->chip->mt7961) {		/* it works on a 6 GHz channel */
+		if (sdr_rf_band_of(s, SDR_DIP_HZ) >= 0)
+			ret = sdr_dip_narrow(s);
+		else
+			dev_info(d, "sdr: the card's file has no values for %llu MHz: the dip at the centre may be wide\n",
+				 SDR_DIP_HZ / 1000000);
+	}
 	if (!ret)
 		ret = sdr_rf_rate(s, 40);
 	if (!ret)
@@ -240,6 +250,10 @@ int mt7921e_sdr_boot(struct mt792x_dev *dev)
 	s->chip = chip;
 	start.addr = cpu_to_le32(chip->entry);
 	mutex_init(&s->lock);
+
+	ret = sdr_cal_load(s);
+	if (ret)
+		return ret;
 
 	mt76_connac_mcu_restart(mdev);
 	if (!mt76_poll_msec(dev, MT_CONN_ON_MISC, MT_TOP_MISC_FW_STATE,

@@ -89,6 +89,7 @@ The replayed tables and the synthesizer formula assume this die (`TOP 0x02c = 0x
 and a 40 MHz crystal (`1/0xe1c[9:0] = 0xd4`). The MT7922 keeps no crystal word at the
 location BirriaSDR reads on the MT7961 (`0x02004600`); the vendor ROM patch commits its
 crystal choice to `0xe1c` instead. On any mismatch the driver writes nothing.
+Cards of one kind share both; ten more registers tell them apart ([calibration.md](calibration.md)).
 
 ## AGC state in the channel snapshots
 

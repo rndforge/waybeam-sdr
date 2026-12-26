@@ -11,6 +11,7 @@ sequenceDiagram
     participant P as sdr_fw.S (MCU)
     participant A as A-die (SPI bridge)
 
+    D->>D: load and check the card's own values
     D->>R: WFSYS restart, wait for FW_STATE = PWR_ON
     D->>R: patch semaphore get / release (must report "not downloaded")
     D->>D: clear mailbox, write nonce and canary, verify each word
@@ -20,6 +21,7 @@ sequenceDiagram
     P->>P: response = nonce ^ 0xb1771a5d, ROM PHY power-on (0x836eae)
     P-->>D: state = 1, magic = "BRIA"
     D->>A: read die ID (TOP 0x02c) and crystal trim (1/0xe1c)
+    D->>A: read ten registers that tell cards apart
     D->>P: command 1: read the three ROM hook pointers
     D->>P: command 1: capture setup (16 ops, ICAP left stopped)
     D->>A: vendor 2.4 GHz band state (459 registers)
@@ -89,6 +91,9 @@ Before writing anything, `sdr_bringup()` reads two A-die values over the SPI bri
 
 The stock register tables and the synthesizer formula were measured on a die and crystal
 matching these. On a mismatch the driver stops with no writes done.
+
+Then `sdr_cal_check_card()` compares ten more A-die registers with the card's file and stops in the same way if one differs:
+the file was made on another card ([calibration.md](calibration.md)).
 
 These are the MT7922's. `sdr_chips[]` in `sdr_mcu.c` has the MT7921's die ID (`0x79728a10`), load address and ROM pointers; the
 ASIC ID picks the entry before the download.
